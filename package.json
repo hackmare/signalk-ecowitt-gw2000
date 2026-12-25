@@ -19,7 +19,7 @@
   "scripts": {
     "test": "node --test",
     "test:watch": "node --test --watch",
-    "test:coverage": "node --experimental-test-coverage --test"
+    "test:coverage": "node --experimental-test-coverage --test-coverage-include=index.js --test-coverage-lines=85 --test"
   },
   "author": "Morgane Oger <m.oger@roitsystems.ca>",
   "license": "MIT",
