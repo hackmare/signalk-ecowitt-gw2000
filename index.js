@@ -142,8 +142,8 @@ module.exports = function (app) {
   const plugin = {};
 
   let pollTimer = null;
-  let stopped   = false;
-  let polling   = false; // prevent overlapping requests
+  let session = null;
+  let lastPaths = new Set();
 
   plugin.id          = 'signalk-ecowitt-gw2000';
   plugin.name        = 'Ecowitt GW2000B + WS90 Weather Station';
@@ -189,7 +189,7 @@ module.exports = function (app) {
     { path: 'environment.inside.humidity',              value: { units: 'ratio', description: 'Indoor relative humidity (GW2000B WH25)' } },
     { path: 'environment.outside.pressure',             value: { units: 'Pa',   description: 'Absolute atmospheric pressure' } },
     { path: 'environment.outside.pressureSeaLevel',     value: { units: 'Pa',   description: 'Sea-level atmospheric pressure' } },
-    { path: 'environment.wind.directionApparent',       value: { units: 'rad',  description: 'Apparent wind direction' } },
+    { path: 'environment.wind.angleApparent',       value: { units: 'rad',  description: 'Apparent wind direction' } },
     { path: 'environment.wind.directionTrue',           value: { units: 'rad',  description: 'True wind direction' } },
     { path: 'environment.wind.speedApparent',           value: { units: 'm/s',  description: 'Apparent wind speed' } },
     { path: 'environment.wind.speedTrue',               value: { units: 'm/s',  description: 'True wind speed' } },
@@ -212,13 +212,14 @@ module.exports = function (app) {
 
   // ── HTTP polling ──────────────────────────────────────────────────────────
 
-  function fetchLiveData(options) {
+  function fetchLiveData(options, signal) {
     return new Promise((resolve, reject) => {
       const req = http.get({
         hostname: options.host,
         port: options.port || 80,
         path: '/get_livedata_info',
         timeout: 5000,
+        signal,
       }, (res) => {
         // Bug fix: reject on non-2xx status codes
         if (res.statusCode < 200 || res.statusCode >= 300) {
@@ -229,15 +230,20 @@ module.exports = function (app) {
         let body = '';
         res.on('data', (chunk) => {
           body += chunk;
-          if (body.length > MAX_BODY) res.destroy(new Error(`Response exceeded ${MAX_BODY} bytes`));
+          if (body.length > MAX_BODY) {
+            const error = new Error(`Response exceeded ${MAX_BODY} bytes`);
+            reject(error);
+            res.destroy(error);
+          }
         });
         // Bug fix: handle errors emitted on the response (e.g. connection reset mid-transfer)
         res.on('error', reject);
+        res.on('aborted', () => reject(new Error('Response aborted')));
         res.on('end', () => {
           try {
             resolve(JSON.parse(body));
           } catch (e) {
-            reject(new Error(`JSON parse error: ${e.message} — Body: ${body.slice(0, 200)}`));
+            reject(new Error(`JSON parse error: ${e.message}`));
           }
         });
       });
@@ -251,7 +257,7 @@ module.exports = function (app) {
   function parseAndPublish(data, options) {
     const { map: common, units: commonUnits } = buildCommonMap(data);
     const { map: piezo, units: piezoUnits }   = buildPiezoMap(data);
-    const values = [];
+    let values = [];
 
     // ── Outdoor temperature & humidity ────────────────────────────────────
     if (common['0x02'] !== undefined)
@@ -270,8 +276,9 @@ module.exports = function (app) {
     const windGustMax = common['0x19'];
 
     if (windDir !== undefined) {
-      const path = options.windAsTrue ? 'environment.wind.directionTrue' : 'environment.wind.directionApparent';
-      values.push({ path, value: DEG_TO_RAD(windDir) });
+      const path = options.windAsTrue ? 'environment.wind.directionTrue' : 'environment.wind.angleApparent';
+      const direction = ((windDir % 360) + 360) % 360;
+      values.push({ path, value: DEG_TO_RAD(options.windAsTrue || direction <= 180 ? direction : direction - 360) });
     }
 
     if (windSpeed !== undefined) {
@@ -365,71 +372,81 @@ module.exports = function (app) {
       }
     }
 
-    if (values.length === 0) {
-      app.debug('No recognised fields in GW2000B response — check field mapping');
-      app.debug('Raw response: ' + JSON.stringify(data).slice(0, 500));
-      return;
+    values = values.filter(reading => Number.isFinite(reading.value));
+    if (values.length === 0) throw new Error('No recognised valid sensor readings');
+    const paths = new Set(values.map(v => v.path));
+    for (const path of lastPaths) {
+      if (!paths.has(path)) values.push({ path, value: null });
     }
+    lastPaths = paths;
+    publish(values);
+  }
 
-    app.handleMessage(plugin.id, {
-      updates: [{
-        source: { label: plugin.id },
-        values,
-      }],
-    });
+  function publish(values) {
+    app.handleMessage(plugin.id, { updates: [{ source: { label: plugin.id },
+      $source: plugin.id, values }] });
+  }
 
-    app.debug(`Published ${values.length} values from GW2000B`);
+  function invalidate() {
+    if (lastPaths.size) publish([...lastPaths].map(path => ({ path, value: null })));
+    lastPaths = new Set();
   }
 
   // ── Poll loop ─────────────────────────────────────────────────────────────
 
-  async function poll(options) {
-    if (polling) { app.debug('Skipping poll — previous request still in flight'); return; }
-    polling = true;
+  async function poll(options, current) {
+    if (current.request || session !== current) return;
+    const controller = new AbortController();
+    current.request = controller;
+    const deadline = setTimeout(() => controller.abort(), 5000);
     try {
-      const data = await fetchLiveData(options);
-      if (stopped) return; // plugin stopped while request was in-flight
+      const data = await fetchLiveData(options, controller.signal);
+      if (session !== current) return;
       parseAndPublish(data, options);
       app.setPluginStatus(`Connected — ${options.host}`);
     } catch (err) {
-      if (stopped) return;
+      if (session !== current) return;
+      invalidate();
       app.error(`GW2000B poll error: ${err.message}`);
       app.setPluginError(err.message);
     } finally {
-      polling = false;
+      clearTimeout(deadline);
+      current.request = null;
     }
   }
 
-  // ── Plugin lifecycle ──────────────────────────────────────────────────────
-
-  plugin.start = function (opts, restartPlugin) {
-    // Guard against double-start (plugin reload without stop)
-    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-    stopped = false;
-
+  plugin.start = function (opts) {
+    plugin.stop();
     const options = {
-      host:         opts?.host         || '192.168.0.35',
-      port:         opts?.port         || 80,
-      pollInterval: opts?.pollInterval || 60,
-      windAsTrue:   opts?.windAsTrue   !== false,
+      host: opts?.host || '192.168.0.35',
+      port: opts?.port ?? 80,
+      pollInterval: opts?.pollInterval ?? 60,
+      windAsTrue: opts?.windAsTrue === true,
     };
-
-    app.debug(`Starting — polling http://${options.host}:${options.port}/get_livedata_info every ${options.pollInterval}s`);
-    app.debug('Note: npm deprecation warnings during install (glob, inflight) are harmless and from Jest dependencies');
+    if (typeof options.host !== 'string' || !options.host.trim() ||
+        !Number.isInteger(options.port) || options.port < 1 || options.port > 65535 ||
+        !Number.isFinite(options.pollInterval) || options.pollInterval < 10 || options.pollInterval > 300) {
+      app.setPluginError('Invalid gateway host, port or polling interval');
+      return;
+    }
+    const current = { request: null };
+    session = current;
     app.setPluginStatus(`Connecting to ${options.host}…`);
-
-    // Publish metadata once so SignalK knows units/descriptions for all paths
-    app.handleMessage(plugin.id, { updates: [{ meta: METADATA }] });
-
-    // Poll immediately, then on interval
-    poll(options);
-    pollTimer = setInterval(() => poll(options), options.pollInterval * 1000);
+    const metadata = METADATA.map(item => ({ ...item, value: {
+      ...item.value, timeout: options.pollInterval * 2 + 5 } }));
+    app.handleMessage(plugin.id, { updates: [{ meta: metadata }] });
+    poll(options, current);
+    pollTimer = setInterval(() => poll(options, current), options.pollInterval * 1000);
   };
 
   plugin.stop = function () {
-    stopped = true;
-    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-    app.debug('Plugin stopped');
+    const previous = session;
+    session = null;
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = null;
+    if (previous?.request) previous.request.abort();
+    invalidate();
+    app.setPluginStatus('Stopped');
   };
 
   return plugin;
