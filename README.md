@@ -37,19 +37,6 @@ npm install
 
 Restart the Signal K server after installation.
 
-### Installation Notes
-
-During `npm install` you may see deprecation warnings about `glob@7.2.3` and `inflight@1.0.6`:
-
-```text
-npm warn deprecated glob@7.2.3: Old versions of glob are not supported...
-npm warn deprecated inflight@1.0.6: This module is not supported...
-```
-
-**These warnings are safe to ignore.** They come from Jest's internal dependencies (used only for development/testing) and do not affect the plugin at runtime. Running `npm audit` will show **0 vulnerabilities**.
-
-These warnings are common across the Node.js ecosystem and will be resolved when Jest updates its dependencies.
-
 ## Configuration
 
 Open Signal K admin → **Plugin Config** → **Ecowitt GW2000B + WS90 Weather Station**.
@@ -59,7 +46,7 @@ Open Signal K admin → **Plugin Config** → **Ecowitt GW2000B + WS90 Weather S
 | GW2000B IP address | Fixed LAN IP of your gateway | `1.2.3.4` |
 | HTTP port | Gateway web port (usually 80) | `80` |
 | Poll interval (s) | How often to request data | `16` |
-| Publish wind as true wind | True = true wind paths, False = apparent | `true` |
+| Publish wind as true wind | True = north-referenced stationary-station wind, False = vessel-relative apparent wind | `false` |
 
 > **Tip:** You can assign a fixed IP to the GW2000B in your router's DHCP settings using its MAC address.
 
@@ -70,7 +57,8 @@ Open Signal K admin → **Plugin Config** → **Ecowitt GW2000B + WS90 Weather S
 | `environment.outside.temperature` | Outdoor temperature | K |
 | `environment.outside.dewPointTemperature` | Dew point | K |
 | `environment.outside.humidity` | Outdoor relative humidity | ratio (0–1) |
-| `environment.wind.directionTrue` | Wind direction (true) | rad |
+| `environment.wind.directionTrue` | Wind direction (true, opt-in) | rad |
+| `environment.wind.angleApparent` | Wind angle relative to bow (signed) | rad |
 | `environment.wind.speedTrue` | Wind speed (true) | m/s |
 | `environment.wind.gustSpeed` | Wind gust speed | m/s |
 | `environment.wind.gustSpeedMaxDay` | Max daily gust | m/s |
@@ -102,11 +90,13 @@ If this returns JSON, the network path is working. Check the Signal K server log
 
 **Some paths missing:**
 
-Not all fields are present on every firmware version. The plugin only publishes fields that are present and valid in the response — missing fields are silently skipped.
+Not all fields are present on every firmware version. A previously published sensor that disappears is withdrawn. Failed polls withdraw readings and report the error. Valid readings restore publication automatically.
+
+For a vessel-mounted sensor, select apparent wind and align the sensor with the vessel bow. Enable true wind only for a stationary sensor aligned to true north. This plugin does not compensate for vessel motion.
 
 ## Development & Testing
 
-This plugin includes a comprehensive Jest test suite with 74 tests covering:
+The dependency-free Node.js test suite covers the following:
 
 - Unit conversion functions (Celsius/Fahrenheit, wind speeds, pressure units, rain depth)
 - Value/unit parsing edge cases and malformed input

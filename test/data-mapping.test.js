@@ -1,3 +1,5 @@
+const { describe, test, it } = require('node:test');
+const assert = require('node:assert/strict');
 const { utils } = require('../index.js');
 const { buildCommonMap, buildPiezoMap } = utils;
 
@@ -13,11 +15,11 @@ describe('buildCommonMap', () => {
 
     const { map, units } = buildCommonMap(data);
 
-    expect(map['0x02']).toBe(16.4);
-    expect(map['0x03']).toBe(4.8);
-    expect(map['0x0A']).toBe(15);
-    expect(units['0x02']).toBe('C');
-    expect(units['0x0A']).toBe('degrees');
+    assert.equal(map['0x02'], 16.4);
+    assert.equal(map['0x03'], 4.8);
+    assert.equal(map['0x0A'], 15);
+    assert.equal(units['0x02'], 'C');
+    assert.equal(units['0x0A'], 'degrees');
   });
 
   test('handles embedded units in val string', () => {
@@ -30,10 +32,10 @@ describe('buildCommonMap', () => {
 
     const { map, units } = buildCommonMap(data);
 
-    expect(map['0x0B']).toBe(6.22);
-    expect(map['0x0C']).toBe(7.39);
-    expect(units['0x0B']).toBe('knots');
-    expect(units['0x0C']).toBe('knots');
+    assert.equal(map['0x0B'], 6.22);
+    assert.equal(map['0x0C'], 7.39);
+    assert.equal(units['0x0B'], 'knots');
+    assert.equal(units['0x0C'], 'knots');
   });
 
   test('filters out NaN values (missing sensors)', () => {
@@ -47,25 +49,25 @@ describe('buildCommonMap', () => {
 
     const { map } = buildCommonMap(data);
 
-    expect(map['0x02']).toBe(16.4);
-    expect(map['0x03']).toBeUndefined(); // filtered out
-    expect(map['0x0A']).toBe(15);
+    assert.equal(map['0x02'], 16.4);
+    assert.equal(map['0x03'], undefined); // filtered out
+    assert.equal(map['0x0A'], 15);
   });
 
   test('handles empty common_list', () => {
     const data = { common_list: [] };
     const { map, units } = buildCommonMap(data);
 
-    expect(Object.keys(map).length).toBe(0);
-    expect(Object.keys(units).length).toBe(0);
+    assert.equal(Object.keys(map).length, 0);
+    assert.equal(Object.keys(units).length, 0);
   });
 
   test('handles missing common_list', () => {
     const data = {};
     const { map, units } = buildCommonMap(data);
 
-    expect(Object.keys(map).length).toBe(0);
-    expect(Object.keys(units).length).toBe(0);
+    assert.equal(Object.keys(map).length, 0);
+    assert.equal(Object.keys(units).length, 0);
   });
 
   test('skips items with missing id or val', () => {
@@ -80,14 +82,14 @@ describe('buildCommonMap', () => {
 
     const { map } = buildCommonMap(data);
 
-    expect(Object.keys(map).length).toBe(2);
-    expect(map['0x02']).toBe(16.4);
-    expect(map['0x0A']).toBe(15);
+    assert.equal(Object.keys(map).length, 2);
+    assert.equal(map['0x02'], 16.4);
+    assert.equal(map['0x0A'], 15);
   });
 
   test('handles null or undefined common_list', () => {
-    expect(buildCommonMap({ common_list: null }).map).toEqual({});
-    expect(buildCommonMap({ common_list: undefined }).map).toEqual({});
+    assert.deepEqual(buildCommonMap({ common_list: null }).map, {});
+    assert.deepEqual(buildCommonMap({ common_list: undefined }).map, {});
   });
 });
 
@@ -103,11 +105,11 @@ describe('buildPiezoMap', () => {
 
     const { map, units } = buildPiezoMap(data);
 
-    expect(map['0x0D']).toBe(0);
-    expect(map['0x0E']).toBe(0);
-    expect(map['srain_piezo']).toBe(0);
-    expect(units['0x0D']).toBe('mm');
-    expect(units['0x0E']).toBe('mm/Hr');
+    assert.equal(map['0x0D'], 0);
+    assert.equal(map['0x0E'], 0);
+    assert.equal(map['srain_piezo'], 0);
+    assert.equal(units['0x0D'], 'mm');
+    assert.equal(units['0x0E'], 'mm/Hr');
   });
 
   test('extracts extra scalar fields (ws90cap_volt, voltage, battery)', () => {
@@ -126,10 +128,10 @@ describe('buildPiezoMap', () => {
 
     const { map } = buildPiezoMap(data);
 
-    expect(map['battery']).toBe(5);
-    expect(map['voltage']).toBe(4.8);
-    expect(map['ws90cap_volt']).toBe(4.2);
-    expect(map['ws90_ver']).toBeUndefined(); // non-numeric
+    assert.equal(map['battery'], 5);
+    assert.equal(map['voltage'], 4.8);
+    assert.equal(map['ws90cap_volt'], 4.2);
+    assert.equal(map['ws90_ver'], undefined); // non-numeric
   });
 
   test('handles piezoRain as flat object (backwards compatibility)', () => {
@@ -143,10 +145,10 @@ describe('buildPiezoMap', () => {
 
     const { map, units } = buildPiezoMap(data);
 
-    expect(map['srain_piezo']).toBe(10.5);
-    expect(map['0x0D']).toBe(25.3);
-    expect(map['0x0E']).toBe(0.5);
-    expect(units['0x0D']).toBe('mm');
+    assert.equal(map['srain_piezo'], 10.5);
+    assert.equal(map['0x0D'], 25.3);
+    assert.equal(map['0x0E'], 0.5);
+    assert.equal(units['0x0D'], 'mm');
   });
 
   test('filters out NaN values', () => {
@@ -160,25 +162,25 @@ describe('buildPiezoMap', () => {
 
     const { map } = buildPiezoMap(data);
 
-    expect(map['0x0D']).toBe(10.5);
-    expect(map['0x0E']).toBeUndefined(); // filtered out
-    expect(map['srain_piezo']).toBe(0);
+    assert.equal(map['0x0D'], 10.5);
+    assert.equal(map['0x0E'], undefined); // filtered out
+    assert.equal(map['srain_piezo'], 0);
   });
 
   test('handles empty piezoRain array', () => {
     const data = { piezoRain: [] };
     const { map, units } = buildPiezoMap(data);
 
-    expect(Object.keys(map).length).toBe(0);
-    expect(Object.keys(units).length).toBe(0);
+    assert.equal(Object.keys(map).length, 0);
+    assert.equal(Object.keys(units).length, 0);
   });
 
   test('handles missing piezoRain', () => {
     const data = {};
     const { map, units } = buildPiezoMap(data);
 
-    expect(Object.keys(map).length).toBe(0);
-    expect(Object.keys(units).length).toBe(0);
+    assert.equal(Object.keys(map).length, 0);
+    assert.equal(Object.keys(units).length, 0);
   });
 
   test('handles piezoRain with mixed valid and invalid entries', () => {
@@ -193,15 +195,15 @@ describe('buildPiezoMap', () => {
 
     const { map } = buildPiezoMap(data);
 
-    expect(map['0x0D']).toBe(10.5);
-    expect(map['srain_piezo']).toBe(0);
-    expect(map['ws90cap_volt']).toBe(4.2);
-    expect(Object.keys(map).length).toBe(3);
+    assert.equal(map['0x0D'], 10.5);
+    assert.equal(map['srain_piezo'], 0);
+    assert.equal(map['ws90cap_volt'], 4.2);
+    assert.equal(Object.keys(map).length, 3);
   });
 
   test('handles null or undefined piezoRain', () => {
-    expect(buildPiezoMap({ piezoRain: null }).map).toEqual({});
-    expect(buildPiezoMap({ piezoRain: undefined }).map).toEqual({});
+    assert.deepEqual(buildPiezoMap({ piezoRain: null }).map, {});
+    assert.deepEqual(buildPiezoMap({ piezoRain: undefined }).map, {});
   });
 
   test('skips non-numeric extra fields', () => {
@@ -219,8 +221,8 @@ describe('buildPiezoMap', () => {
 
     const { map } = buildPiezoMap(data);
 
-    expect(map['voltage']).toBe(4.8);
-    expect(map['ws90_ver']).toBeUndefined();
-    expect(map['battery_status']).toBeUndefined();
+    assert.equal(map['voltage'], 4.8);
+    assert.equal(map['ws90_ver'], undefined);
+    assert.equal(map['battery_status'], undefined);
   });
 });
